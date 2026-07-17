@@ -1,0 +1,29 @@
+{
+  "project": "pocketbase-inspections-migration",
+  "source": {
+    "url": "https://db.buckapi.online:8095",
+    "version": "0.19.0",
+    "collection": "inspections",
+    "recordCount": 141
+  },
+  "destination": {
+    "url": "http://127.0.0.1:8099",
+    "version": "0.39.6",
+    "collection": "inspections",
+    "schemaCreated": false
+  },
+  "migration": {
+    "implementationCreated": true,
+    "dryRunSuccessful": false,
+    "executed": false,
+    "verified": false
+  },
+  "lastBlockingReason": "Generated migrations are not yet applied to destination",
+  "lastUpdatedAt": "2026-07-17T16:24:18.765Z",
+  "nextActions": [
+    "Validate local PocketBase binary version",
+    "Run npm run pb:local:init",
+    "Run npm run pb:local:migrate",
+    "Run npm run pb:local:verify"
+  ]
+}

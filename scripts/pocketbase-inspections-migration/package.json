@@ -1,0 +1,32 @@
+{
+  "name": "pocketbase-inspections-migration",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "migration:history": "npm run build && node dist/src/index.js history",
+    "migration:inspect": "npm run build && node dist/src/index.js inspect",
+    "migration:backup-source": "npm run build && node dist/src/index.js backup-source",
+    "migration:schema:generate": "npm run build && node dist/src/index.js schema:generate",
+    "migration:schema:validate": "npm run build && node dist/src/index.js schema:validate",
+    "pb:local:init": "npm run build && node dist/src/index.js pb:local:init",
+    "pb:local:migrate": "npm run build && node dist/src/index.js pb:local:migrate",
+    "pb:local:start": "npm run build && node dist/src/index.js pb:local:start",
+    "pb:local:verify": "npm run build && node dist/src/index.js pb:local:verify",
+    "panel:start": "node panel-server.mjs",
+    "panel:dev": "PANEL_PORT=5177 node panel-server.mjs",
+    "migration:test-sample": "npm run build && node dist/src/index.js test-sample",
+    "migration:test-sample:verify": "npm run build && node dist/src/index.js test-sample:verify",
+    "migration:test-sample:cleanup": "npm run build && node dist/src/index.js test-sample:cleanup",
+    "migration:dry-run": "npm run build && node dist/src/index.js dry-run",
+    "migration:execute": "npm run build && node dist/src/index.js execute",
+    "migration:verify": "npm run build && node dist/src/index.js verify",
+    "migration:resume": "npm run build && node dist/src/index.js resume"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}

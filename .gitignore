@@ -1,0 +1,8 @@
+.env
+scripts/pocketbase-inspections-migration/migration-output/
+scripts/pocketbase-inspections-migration/tmp-files/
+scripts/pocketbase-inspections-migration/dist/
+scripts/pocketbase-inspections-migration/node_modules/
+scripts/pocketbase-inspections-migration/.local-pocketbase-test/
+pb_migrations/
+.local-pocketbase-test/
