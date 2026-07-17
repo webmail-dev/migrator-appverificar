@@ -2,7 +2,9 @@ export type Command =
   | "history"
   | "inspect"
   | "backup-source"
+  | "collections:discover"
   | "schema:generate"
+  | "schema:generate-selected"
   | "schema:validate"
   | "pb:local:init"
   | "pb:local:migrate"
@@ -31,6 +33,7 @@ export interface MigrationConfig {
   destination: EndpointConfig;
   sourceCollection?: string;
   destinationCollection?: string;
+  selectedCollections: string[];
   batchSize: number;
   concurrency: number;
   dryRun: boolean;
@@ -92,6 +95,84 @@ export interface PocketBaseCollection {
   system?: boolean;
   options?: Record<string, unknown>;
   [key: string]: unknown;
+}
+
+export type CollectionStatus =
+  | "not-inspected"
+  | "inspected"
+  | "schema-not-generated"
+  | "schema-generated"
+  | "missing-in-destination"
+  | "exists-in-destination"
+  | "matches-destination"
+  | "has-differences"
+  | "pending-schema-apply"
+  | "ready-for-dry-run"
+  | "ready-to-migrate"
+  | "partially-migrated"
+  | "migrated"
+  | "verified"
+  | "error"
+  | "blocked-by-dependency";
+
+export interface CollectionDiscoveryItem {
+  id: string;
+  name: string;
+  type: string;
+  system: boolean;
+  migrable: boolean;
+  excludedReason?: string;
+  recordCount: number | null;
+  fieldCount: number;
+  requiredFields: string[];
+  uniqueFields: string[];
+  indexes: string[];
+  rules: {
+    list: string | null;
+    view: string | null;
+    create: string | null;
+    update: string | null;
+    delete: string | null;
+  };
+  fieldTypes: Record<string, number>;
+  hasRelations: boolean;
+  hasFiles: boolean;
+  hasSelects: boolean;
+  hasJson: boolean;
+  hasDates: boolean;
+  hasNumbers: boolean;
+  dependsOn: string[];
+  dependedOnBy: string[];
+  destination: {
+    exists: boolean;
+    id?: string;
+    status: CollectionStatus;
+  };
+  status: CollectionStatus;
+}
+
+export interface DependencyGraph {
+  order: string[];
+  dependencies: Record<string, string[]>;
+  dependents: Record<string, string[]>;
+  cycles: string[][];
+  blocked: Record<string, string[]>;
+}
+
+export interface CollectionSchemaArtifact {
+  collection: string;
+  collectionId: string;
+  type: string;
+  generatedAt: string;
+  dependencyOrder: string[];
+  dependencies: string[];
+  schema: PocketBaseCollection;
+  formats: {
+    collectionJson: unknown;
+    adminApiPayload: unknown;
+    simplifiedReview: unknown;
+    pocketbaseMigrationJs: string;
+  };
 }
 
 export interface PocketBaseRecord {

@@ -1,0 +1,48 @@
+services:
+  pocketbase-migration-panel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      PANEL_HOST: 0.0.0.0
+      PANEL_PORT: 5177
+      PB_SOURCE_URL: ${PB_SOURCE_URL:-https://db.buckapi.online:8095}
+      PB_SOURCE_SUPERUSER_EMAIL: ${PB_SOURCE_SUPERUSER_EMAIL:-}
+      PB_SOURCE_SUPERUSER_PASSWORD: ${PB_SOURCE_SUPERUSER_PASSWORD:-}
+      PB_SOURCE_AUTH_TOKEN: ${PB_SOURCE_AUTH_TOKEN:-}
+      PB_PRODUCTION_DESTINATION_URL: ${PB_PRODUCTION_DESTINATION_URL:-https://db.appverificar.online}
+      PB_DESTINATION_URL: ${PB_DESTINATION_URL:-https://db.appverificar.online}
+      PB_DESTINATION_SUPERUSER_EMAIL: ${PB_DESTINATION_SUPERUSER_EMAIL:-}
+      PB_DESTINATION_SUPERUSER_PASSWORD: ${PB_DESTINATION_SUPERUSER_PASSWORD:-}
+      PB_DESTINATION_AUTH_TOKEN: ${PB_DESTINATION_AUTH_TOKEN:-}
+      PB_PANEL_POCKETBASE_URL: ${PB_PANEL_POCKETBASE_URL:-}
+      PB_LOCAL_DESTINATION_URL: ${PB_LOCAL_DESTINATION_URL:-}
+      PB_LOCAL_SUPERUSER_EMAIL: ${PB_LOCAL_SUPERUSER_EMAIL:-}
+      PB_LOCAL_SUPERUSER_PASSWORD: ${PB_LOCAL_SUPERUSER_PASSWORD:-}
+      MIGRATION_BATCH_SIZE: ${MIGRATION_BATCH_SIZE:-20}
+      MIGRATION_CONCURRENCY: ${MIGRATION_CONCURRENCY:-2}
+      MIGRATION_DOWNLOAD_FILES: ${MIGRATION_DOWNLOAD_FILES:-true}
+      MIGRATION_PRESERVE_IDS: ${MIGRATION_PRESERVE_IDS:-true}
+      MIGRATION_VERIFY_CHECKSUMS: ${MIGRATION_VERIFY_CHECKSUMS:-true}
+      MIGRATION_TIMEOUT_MS: ${MIGRATION_TIMEOUT_MS:-60000}
+      MIGRATION_MAX_RETRIES: ${MIGRATION_MAX_RETRIES:-5}
+      MIGRATION_EXPECTED_APPROXIMATE_COUNT: ${MIGRATION_EXPECTED_APPROXIMATE_COUNT:-141}
+      MIGRATION_LIMIT: ${MIGRATION_LIMIT:-5}
+    volumes:
+      - migration-output:/app/migration-output
+      - migration-tmp:/app/tmp-files
+      - local-pocketbase-test:/app/.local-pocketbase-test
+    ports:
+      - "${PANEL_PUBLIC_PORT:-5177}:5177"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PANEL_PORT || 5177) + '/api/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  migration-output:
+  migration-tmp:
+  local-pocketbase-test:

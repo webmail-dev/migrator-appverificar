@@ -1,7 +1,9 @@
 const labels = {
   history: "Historial",
   inspect: "Inspeccionar",
+  "collections-discover": "Descubrir colecciones",
   "schema-generate": "Generar esquema",
+  "schema-generate-selected": "Generar esquemas seleccionados",
   "schema-validate": "Validar esquema",
   "pb-local-init": "Inicializar PB",
   "pb-local-migrate": "Migrar PB local",
@@ -14,7 +16,7 @@ const labels = {
 const commandKinds = {
   execute: "danger",
   "dry-run": "primary",
-  inspect: "primary",
+  "collections-discover": "primary",
   "pb-local-verify": "primary"
 };
 
@@ -22,6 +24,23 @@ const $ = (id) => document.getElementById(id);
 
 let polling = null;
 let initializedOptions = false;
+let selectedCollections = new Set();
+let collectionsCache = [];
+let currentSchema = null;
+let currentSchemaFormat = "simplifiedReview";
+
+const steps = [
+  "Conectar",
+  "Inspeccionar origen",
+  "Seleccionar colecciones",
+  "Generar esquemas",
+  "Revisar diferencias",
+  "Aplicar esquemas",
+  "Dry run",
+  "Migrar datos",
+  "Verificar",
+  "Finalizar"
+];
 
 function valueOrDash(value) {
   return value === undefined || value === null || value === "" ? "--" : value;
@@ -66,8 +85,153 @@ function currentOptions() {
   return {
     destination: $("destination").value,
     all,
-    limit: Number.isFinite(limit) && limit > 0 ? limit : 5
+    limit: Number.isFinite(limit) && limit > 0 ? limit : 5,
+    collections: [...selectedCollections]
   };
+}
+
+function recommendedStep(summary) {
+  const collections = summary.collections?.collections ?? [];
+  const selected = selectedCollections.size;
+  const destination = $("destination")?.value ?? "local";
+  if (!collections.length) return "Inspecciona el origen para detectar colecciones.";
+  if (!selected) return "Selecciona las colecciones que deseas migrar.";
+  if (collections.some((item) => selectedCollections.has(item.name) && item.status === "blocked-by-dependency")) return "Resuelve o selecciona dependencias antes de migrar.";
+  if (!summary.latestReport && destination === "production") return "Ejecuta un dry run local antes de escribir en produccion.";
+  if (summary.status?.migration?.dryRunSuccessful !== true) return "Ejecuta un dry run antes de escribir registros.";
+  if (summary.status?.migration?.verified !== true) return "Migra pocos registros y verifica el resultado.";
+  return "Verifica la migracion completada y revisa los artefactos.";
+}
+
+function renderStepper(summary) {
+  const container = $("workflow-stepper");
+  const collections = summary.collections?.collections ?? [];
+  const selected = selectedCollections.size;
+  const dryRun = summary.status?.migration?.dryRunSuccessful === true;
+  const verified = summary.status?.migration?.verified === true;
+  const completed = [
+    Boolean(summary.health),
+    collections.length > 0,
+    selected > 0,
+    collections.some((item) => item.status === "inspected" || item.status === "schema-generated"),
+    false,
+    summary.status?.destination?.schemaCreated === true,
+    dryRun,
+    Boolean(summary.latestReport?.summary),
+    verified,
+    verified
+  ];
+  container.innerHTML = steps.map((step, index) => `
+    <div class="workflow-step ${completed[index] ? "done" : index === completed.findIndex((item) => !item) ? "active" : ""}">
+      <span>${index + 1}</span>
+      <strong>${step}</strong>
+    </div>
+  `).join("");
+}
+
+function collectionBadge(value, trueLabel = "Si") {
+  return value ? `<span class="badge success">${trueLabel}</span>` : `<span class="badge neutral">No</span>`;
+}
+
+function filteredCollections() {
+  const search = $("collection-search")?.value.trim().toLowerCase() ?? "";
+  const type = $("collection-type-filter")?.value ?? "";
+  const capability = $("collection-capability-filter")?.value ?? "";
+  const sort = $("collection-sort")?.value ?? "name";
+  const rows = collectionsCache.filter((collection) => {
+    if (search && !collection.name.toLowerCase().includes(search)) return false;
+    if (type && collection.type !== type) return false;
+    if (capability === "files" && !collection.hasFiles) return false;
+    if (capability === "relations" && !collection.hasRelations) return false;
+    return true;
+  });
+  return rows.sort((a, b) => {
+    if (sort === "records") return (b.recordCount ?? -1) - (a.recordCount ?? -1) || a.name.localeCompare(b.name);
+    if (sort === "dependencies") return (b.dependsOn.length + b.dependedOnBy.length) - (a.dependsOn.length + a.dependedOnBy.length) || a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function renderCollections(summary) {
+  collectionsCache = summary.collections?.collections ?? [];
+  const table = $("collections");
+  const empty = $("collections-empty");
+  const note = summary.collections?.note;
+  if (note) $("system-note").textContent = note;
+  table.innerHTML = "";
+  const rows = filteredCollections();
+  empty.hidden = rows.length > 0;
+  for (const collection of rows) {
+    const selected = selectedCollections.has(collection.name);
+    const disabled = !collection.migrable;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="checkbox" data-select="${collection.name}" ${selected ? "checked" : ""} ${disabled ? "disabled" : ""} aria-label="Seleccionar ${collection.name}"></td>
+      <td><strong>${collection.name}</strong><small>${collection.id}</small></td>
+      <td>${collection.type}</td>
+      <td>${valueOrDash(collection.recordCount)}</td>
+      <td>${collectionBadge(collection.hasFiles)}</td>
+      <td>${collectionBadge(collection.hasRelations)}</td>
+      <td><span title="${collection.dependsOn.join(", ")}">${collection.dependsOn.length}</span></td>
+      <td><span class="badge ${collection.destination.exists ? "success" : "warning"}">${collection.destination.exists ? "Existe" : "No existe"}</span></td>
+      <td class="row-actions">
+        <button class="button ghost compact" data-schema="${collection.name}" type="button">Ver</button>
+        <button class="button ghost compact" data-copy="${collection.name}" type="button">Copiar</button>
+      </td>
+    `;
+    table.appendChild(tr);
+  }
+  table.querySelectorAll("[data-select]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) selectedCollections.add(input.dataset.select);
+      else selectedCollections.delete(input.dataset.select);
+      $("selected-count").textContent = String(selectedCollections.size);
+    });
+  });
+  table.querySelectorAll("[data-schema]").forEach((button) => button.addEventListener("click", () => openSchema(button.dataset.schema)));
+  table.querySelectorAll("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
+    await openSchema(button.dataset.copy, false);
+    await copyCurrentSchema(button);
+  }));
+  $("selected-count").textContent = String(selectedCollections.size);
+}
+
+async function openSchema(collection, show = true) {
+  const response = await fetch(`/api/schema?collection=${encodeURIComponent(collection)}`, { cache: "no-store" });
+  const body = await response.json();
+  if (body.error) {
+    window.alert(body.error);
+    return;
+  }
+  currentSchema = body.artifact;
+  currentSchemaFormat = "simplifiedReview";
+  $("schema-title").textContent = collection;
+  renderSchemaContent();
+  if (show) $("schema-modal").hidden = false;
+}
+
+function renderSchemaContent() {
+  if (!currentSchema) return;
+  const value = currentSchema.formats?.[currentSchemaFormat] ?? currentSchema.schema ?? currentSchema;
+  $("schema-content").textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  document.querySelectorAll(".schema-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.format === currentSchemaFormat));
+}
+
+async function copyCurrentSchema(button = $("schema-copy")) {
+  const text = $("schema-content").textContent ?? "";
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = button.textContent;
+    button.textContent = "Copiado";
+    setTimeout(() => { button.textContent = old; }, 1400);
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents($("schema-content"));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    window.alert("El navegador bloqueo el portapapeles. El esquema quedo seleccionado para copiar manualmente.");
+  }
 }
 
 function artifactStatus(artifact) {
@@ -121,6 +285,7 @@ function render(summary) {
   $("updated-at").textContent = status.lastUpdatedAt ? new Date(status.lastUpdatedAt).toLocaleString() : "Sin actualizacion";
   $("verify-state").textContent = boolText(migration.verified);
   $("pb-latency").textContent = health.ok ? `${health.responseMs} ms` : valueOrDash(health.error);
+  $("next-step").textContent = recommendedStep(summary);
 
   $("source-collection").textContent = valueOrDash(source.collection);
   $("destination-collection").textContent = valueOrDash(destination.collection);
@@ -141,6 +306,8 @@ function render(summary) {
   $("logs").textContent = latestOutput(summary);
 
   renderCommands(summary);
+  renderStepper(summary);
+  renderCollections(summary);
   renderArtifacts(summary.artifacts);
 }
 
@@ -163,8 +330,9 @@ async function runCommand(command) {
   const options = currentOptions();
   if (command === "execute" && options.destination === "production") {
     const scope = options.all ? "todos los registros" : `${options.limit} registros`;
-    const ok = window.confirm(`Vas a migrar ${scope} al destino de PRODUCCION. Continua solo si ya corriste un dry-run exitoso con la misma seleccion.`);
-    if (!ok) return;
+    const text = window.prompt(`Vas a migrar ${scope} al destino de PRODUCCION. Escribe MIGRAR A PRODUCCION para continuar.`);
+    if (text !== "MIGRAR A PRODUCCION") return;
+    options.productionConfirmation = text;
   }
 
   await fetch("/api/run", {
@@ -203,6 +371,34 @@ $("theme-toggle").addEventListener("click", () => {
 });
 $("all-records").addEventListener("change", () => {
   $("limit").disabled = $("all-records").checked;
+});
+$("select-all-collections").addEventListener("click", () => {
+  selectedCollections = new Set(collectionsCache.filter((collection) => collection.migrable).map((collection) => collection.name));
+  renderCollections({ collections: { collections: collectionsCache, note: $("system-note").textContent } });
+});
+$("clear-collections").addEventListener("click", () => {
+  selectedCollections.clear();
+  renderCollections({ collections: { collections: collectionsCache, note: $("system-note").textContent } });
+});
+["collection-search", "collection-type-filter", "collection-capability-filter", "collection-sort"].forEach((id) => {
+  $(id).addEventListener("input", () => renderCollections({ collections: { collections: collectionsCache, note: $("system-note").textContent } }));
+});
+$("schema-close").addEventListener("click", () => { $("schema-modal").hidden = true; });
+$("schema-copy").addEventListener("click", () => copyCurrentSchema());
+$("schema-download").addEventListener("click", () => {
+  const text = $("schema-content").textContent ?? "";
+  const blob = new Blob([text], { type: currentSchemaFormat.includes("Migration") ? "text/javascript" : "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${$("schema-title").textContent}.${currentSchemaFormat}.txt`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+document.querySelectorAll(".schema-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    currentSchemaFormat = tab.dataset.format;
+    renderSchemaContent();
+  });
 });
 
 document.addEventListener("keydown", (event) => {

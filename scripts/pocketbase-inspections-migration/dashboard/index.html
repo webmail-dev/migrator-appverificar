@@ -28,6 +28,10 @@
               <span class="nav-icon" aria-hidden="true">O</span>
               <span>Operaciones</span>
             </a>
+            <a class="nav-item" href="#collections-section">
+              <span class="nav-icon" aria-hidden="true">C</span>
+              <span>Colecciones</span>
+            </a>
             <a class="nav-item" href="#execution">
               <span class="nav-icon" aria-hidden="true">E</span>
               <span>Ejecucion</span>
@@ -60,7 +64,7 @@
             <span aria-hidden="true">☰</span>
           </button>
           <div class="topbar-title">
-            <span class="crumb">Migracion / Inspecciones</span>
+            <span class="crumb">Migracion / Colecciones</span>
             <strong>Panel operativo</strong>
           </div>
           <div class="topbar-actions">
@@ -82,8 +86,8 @@
           <section class="page-header" id="overview">
             <div>
               <p class="eyebrow">PocketBase migration</p>
-              <h1>Migrador de inspecciones</h1>
-              <p class="page-description">Controla pruebas locales y ejecuciones hacia produccion sin modificar la logica del migrador.</p>
+              <h1>Migrador PocketBase</h1>
+              <p class="page-description">Controla descubrimiento, esquemas, dry run y migraciones por coleccion sin modificar la logica central del migrador.</p>
             </div>
             <div class="header-actions">
               <div class="status-pill" id="pb-pill" role="status">PocketBase local</div>
@@ -113,6 +117,16 @@
               <small id="pb-latency">Sin respuesta</small>
             </article>
           </section>
+
+          <section class="surface next-step" aria-labelledby="next-step-title">
+            <div>
+              <span class="section-kicker">Guia</span>
+              <h2 id="next-step-title">Siguiente paso recomendado</h2>
+            </div>
+            <p id="next-step">Inspecciona el origen para detectar colecciones.</p>
+          </section>
+
+          <section class="workflow-stepper" id="workflow-stepper" aria-label="Flujo recomendado"></section>
 
           <section class="content-grid">
             <div class="surface command-panel" id="operations">
@@ -149,6 +163,73 @@
               <div class="command-grid" id="commands" aria-live="polite"></div>
             </div>
 
+            <div class="surface collections-panel" id="collections-section">
+              <div class="section-head">
+                <div>
+                  <span class="section-kicker">Origen</span>
+                  <h2>Colecciones</h2>
+                </div>
+                <div class="collection-actions">
+                  <button class="button secondary" id="select-all-collections" type="button">Seleccionar migrables</button>
+                  <button class="button ghost" id="clear-collections" type="button">Limpiar</button>
+                </div>
+              </div>
+              <p class="inline-note" id="system-note">Las colecciones internas de PocketBase se excluyen porque contienen datos de autenticacion y metadatos del sistema que no deben copiarse como colecciones de negocio.</p>
+              <div class="collection-toolbar" aria-label="Filtros de colecciones">
+                <label class="form-field">
+                  <span>Buscar</span>
+                  <input id="collection-search" type="search" placeholder="Nombre de coleccion">
+                </label>
+                <label class="form-field">
+                  <span>Tipo</span>
+                  <select id="collection-type-filter">
+                    <option value="">Todos</option>
+                    <option value="base">Base</option>
+                    <option value="auth">Auth</option>
+                    <option value="view">View</option>
+                  </select>
+                </label>
+                <label class="form-field">
+                  <span>Campos</span>
+                  <select id="collection-capability-filter">
+                    <option value="">Todos</option>
+                    <option value="files">Con archivos</option>
+                    <option value="relations">Con relaciones</option>
+                  </select>
+                </label>
+                <label class="form-field">
+                  <span>Orden</span>
+                  <select id="collection-sort">
+                    <option value="name">Nombre</option>
+                    <option value="records">Registros</option>
+                    <option value="dependencies">Dependencias</option>
+                  </select>
+                </label>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table collections-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Sel.</th>
+                      <th scope="col">Nombre</th>
+                      <th scope="col">Tipo</th>
+                      <th scope="col">Registros</th>
+                      <th scope="col">Archivos</th>
+                      <th scope="col">Relaciones</th>
+                      <th scope="col">Dependencias</th>
+                      <th scope="col">Destino</th>
+                      <th scope="col">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="collections"></tbody>
+                </table>
+              </div>
+              <div class="empty-state" id="collections-empty" hidden>
+                <strong>Sin colecciones inspeccionadas</strong>
+                <span>Ejecuta Descubrir colecciones o Inspeccionar.</span>
+              </div>
+            </div>
+
             <div class="surface" id="status">
               <div class="section-head">
                 <div>
@@ -161,6 +242,7 @@
                 <div><dt>Coleccion origen</dt><dd id="source-collection">--</dd></div>
                 <div><dt>Coleccion destino</dt><dd id="destination-collection">--</dd></div>
                 <div><dt>Version local</dt><dd id="local-version">--</dd></div>
+                <div><dt>Colecciones seleccionadas</dt><dd id="selected-count">0</dd></div>
               </dl>
             </div>
 
@@ -204,6 +286,29 @@
           </section>
         </main>
       </div>
+    </div>
+
+    <div class="modal-backdrop" id="schema-modal" hidden>
+      <section class="schema-dialog" role="dialog" aria-modal="true" aria-labelledby="schema-title">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Esquema</span>
+            <h2 id="schema-title">Coleccion</h2>
+          </div>
+          <button class="button ghost" id="schema-close" type="button">Cerrar</button>
+        </div>
+        <div class="schema-tabs" role="tablist" aria-label="Formato de esquema">
+          <button class="schema-tab active" data-format="simplifiedReview" type="button">Resumen</button>
+          <button class="schema-tab" data-format="collectionJson" type="button">JSON</button>
+          <button class="schema-tab" data-format="pocketbaseMigrationJs" type="button">Migracion</button>
+          <button class="schema-tab" data-format="adminApiPayload" type="button">API</button>
+        </div>
+        <pre id="schema-content" class="schema-content"></pre>
+        <div class="modal-actions">
+          <button class="button primary" id="schema-copy" type="button">Copiar esquema</button>
+          <button class="button secondary" id="schema-download" type="button">Descargar</button>
+        </div>
+      </section>
     </div>
 
     <script src="./app.js" type="module"></script>

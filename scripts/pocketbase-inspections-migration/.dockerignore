@@ -1,0 +1,12 @@
+node_modules
+dist
+migration-output
+tmp-files
+.local-pocketbase-test
+.env
+.env.*
+!.env.example
+!.env.dokploy.example
+npm-debug.log*
+*.log
+pb_migrations

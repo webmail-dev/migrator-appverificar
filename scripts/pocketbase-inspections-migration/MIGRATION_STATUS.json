@@ -8,9 +8,9 @@
   },
   "destination": {
     "url": "http://127.0.0.1:8099",
-    "version": "0.39.6",
+    "version": "0.39.x",
     "collection": "inspections",
-    "schemaCreated": false
+    "schemaCreated": true
   },
   "migration": {
     "implementationCreated": true,
@@ -18,12 +18,12 @@
     "executed": false,
     "verified": false
   },
-  "lastBlockingReason": "Generated migrations are not yet applied to destination",
-  "lastUpdatedAt": "2026-07-17T16:24:18.765Z",
+  "lastBlockingReason": null,
+  "lastUpdatedAt": "2026-07-17T17:08:50.941Z",
   "nextActions": [
-    "Validate local PocketBase binary version",
-    "Run npm run pb:local:init",
-    "Run npm run pb:local:migrate",
-    "Run npm run pb:local:verify"
+    "Review proposed-destination-schema.json",
+    "Generate pb_migrations",
+    "Validate generated migrations with an isolated local PocketBase instance",
+    "Run local sample migration only"
   ]
 }

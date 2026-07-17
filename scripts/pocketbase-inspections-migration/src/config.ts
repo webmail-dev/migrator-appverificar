@@ -72,6 +72,7 @@ export function loadConfig(): MigrationConfig {
     },
     sourceCollection: optional("PB_SOURCE_COLLECTION"),
     destinationCollection: optional("PB_DESTINATION_COLLECTION"),
+    selectedCollections: parseList(optional("PB_COLLECTIONS")),
     batchSize: int("MIGRATION_BATCH_SIZE", 20),
     concurrency: int("MIGRATION_CONCURRENCY", 2),
     dryRun: bool("MIGRATION_DRY_RUN", true),
@@ -92,4 +93,9 @@ export function loadConfig(): MigrationConfig {
     sampleIds: optional("MIGRATION_SAMPLE_IDS"),
     confirmSampleCleanup: optional("CONFIRM_SAMPLE_CLEANUP")
   };
+}
+
+function parseList(value: string | undefined): string[] {
+  if (!value) return [];
+  return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
 }

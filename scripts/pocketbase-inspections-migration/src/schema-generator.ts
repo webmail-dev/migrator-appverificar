@@ -6,6 +6,7 @@ import { readJson, writeJson } from "./state.js";
 import { fieldsOf } from "./schema-inspector.js";
 import { sha256 } from "./normalization.js";
 import { updateStatus } from "./status-manager.js";
+import { buildCollectionSchemaArtifact, writeCollectionSchemaArtifacts } from "./schema-artifacts.js";
 
 interface LatestInspection {
   outputDir: string;
@@ -22,6 +23,8 @@ export async function generateSchemaMigrations(config: MigrationConfig): Promise
   const migrationsDir = resolve(process.cwd(), "pb_migrations");
   await mkdir(migrationsDir, { recursive: true });
   const collections = dedupeCollections([sourceCollection, ...relatedCollections]);
+  const artifacts = collections.map((collection) => buildCollectionSchemaArtifact(collection, collections));
+  await writeCollectionSchemaArtifacts(latest.outputDir, artifacts);
   const timestamp = Math.floor(Date.now() / 1000);
   const migrationFile = join(migrationsDir, `${timestamp}_create_inspections_schema.js`);
   const content = renderMigration(collections);
@@ -29,6 +32,12 @@ export async function generateSchemaMigrations(config: MigrationConfig): Promise
   const planPath = join(latest.outputDir, "generated-migrations.json");
   await writeJson(planPath, {
     migrationFile,
+    perCollectionSchemas: artifacts.map((artifact) => ({
+      collection: artifact.collection,
+      schemaPath: join(latest.outputDir, "schemas", `${artifact.collection}.schema.json`),
+      migrationPath: join(latest.outputDir, "migrations", `${artifact.collection}.js`),
+      dependencies: artifact.dependencies
+    })),
     collections: collections.map((collection) => ({ id: collection.id, name: collection.name, type: collection.type ?? "base", fields: fieldsOf(collection).length })),
     generatedAt: new Date().toISOString(),
     generatorHash: sha256(content)
@@ -44,6 +53,36 @@ export async function generateSchemaMigrations(config: MigrationConfig): Promise
     ]
   });
   return { migrationFile, planPath };
+}
+
+export async function generateSelectedSchemaArtifacts(config: MigrationConfig, collections: PocketBaseCollection[]): Promise<{ outputDir: string; manifestPath: string; schemas: string[] }> {
+  const latest = await latestInspection(config);
+  const selected = config.selectedCollections.length > 0
+    ? collections.filter((collection) => config.selectedCollections.includes(collection.name))
+    : collections;
+  if (selected.length === 0) throw new Error("No selected collections found for schema generation");
+  const artifacts = selected.map((collection) => buildCollectionSchemaArtifact(collection, collections));
+  await writeCollectionSchemaArtifacts(latest.outputDir, artifacts);
+  const manifestPath = join(latest.outputDir, "manifest.json");
+  await writeJson(manifestPath, {
+    runId: latest.outputDir.split("/").pop(),
+    startedAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+    source: { url: config.source.url },
+    destination: { url: config.destination.url },
+    collections: selected.map((collection) => collection.name),
+    order: artifacts[0]?.dependencyOrder ?? [],
+    schemas: artifacts.map((artifact) => join(latest.outputDir, "schemas", `${artifact.collection}.schema.json`)),
+    migrations: artifacts.map((artifact) => join(latest.outputDir, "migrations", `${artifact.collection}.js`)),
+    result: "schema-generated",
+    warnings: [],
+    errors: []
+  });
+  return {
+    outputDir: latest.outputDir,
+    manifestPath,
+    schemas: artifacts.map((artifact) => join(latest.outputDir, "schemas", `${artifact.collection}.schema.json`))
+  };
 }
 
 export async function validateGeneratedSchema(config: MigrationConfig): Promise<{ ok: boolean; issues: string[] }> {

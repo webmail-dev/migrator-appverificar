@@ -3,8 +3,8 @@ import type { Command } from "./types.js";
 import { run } from "./migration-runner.js";
 import { logger } from "./logger.js";
 import { PocketBaseClient } from "./pocketbase-client.js";
-import { inspectSourceOnly } from "./source-inspector.js";
-import { generateSchemaMigrations, validateGeneratedSchema } from "./schema-generator.js";
+import { discoverSourceCollections, inspectSourceOnly } from "./source-inspector.js";
+import { generateSchemaMigrations, generateSelectedSchemaArtifacts, validateGeneratedSchema } from "./schema-generator.js";
 import { findPocketBaseBinary, localInit, localMigrate, localStart, localVerify } from "./local-pocketbase.js";
 import { selectSampleRecords } from "./sample-selector.js";
 import { readStatus, updateStatus } from "./status-manager.js";
@@ -15,7 +15,9 @@ const allowed: Command[] = [
   "history",
   "inspect",
   "backup-source",
+  "collections:discover",
   "schema:generate",
+  "schema:generate-selected",
   "schema:validate",
   "pb:local:init",
   "pb:local:migrate",
@@ -39,7 +41,7 @@ try {
   const config = loadConfig();
   if (command === "history") {
     logger.info("migration-status", await readStatus(config));
-  } else if (command === "inspect" || command === "backup-source") {
+  } else if (command === "inspect" || command === "backup-source" || command === "collections:discover") {
     const source = new PocketBaseClient(config.source, config.timeoutMs, config.maxRetries);
     const destination = new PocketBaseClient(config.destination, config.timeoutMs, config.maxRetries);
     await source.ensureAuth();
@@ -50,11 +52,22 @@ try {
     } catch (error) {
       logger.warn("destination-collection-list-failed", { error: error instanceof Error ? error.message : String(error) });
     }
-    const result = await inspectSourceOnly(config, source, destinationCollections);
-    logger.info("source-inspection-finished", { outputDir: result.outputDir, sourceCollection: result.sourceCollection.name, total: result.backup.total });
+    if (command === "collections:discover") {
+      const result = await discoverSourceCollections(config, source, destinationCollections);
+      logger.info("collections-discovery-finished", { outputDir: result.outputDir, collections: result.collections.length });
+    } else {
+      const result = await inspectSourceOnly(config, source, destinationCollections);
+      logger.info("source-inspection-finished", { outputDir: result.outputDir, sourceCollection: result.sourceCollection.name, total: result.backup.total });
+    }
   } else if (command === "schema:generate") {
     const result = await generateSchemaMigrations(config);
     logger.info("schema-migrations-generated", result);
+  } else if (command === "schema:generate-selected") {
+    const source = new PocketBaseClient(config.source, config.timeoutMs, config.maxRetries);
+    await source.ensureAuth();
+    const collections = await source.listCollections();
+    const result = await generateSelectedSchemaArtifacts(config, collections);
+    logger.info("selected-schema-artifacts-generated", result);
   } else if (command === "schema:validate") {
     const result = await validateGeneratedSchema(config);
     logger.info("schema-validation-finished", result);

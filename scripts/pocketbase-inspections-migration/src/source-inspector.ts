@@ -16,6 +16,9 @@ import { logicalRecordHash, sha256, stableStringify } from "./normalization.js";
 import { detectFileEntries, checkFiles } from "./file-migrator.js";
 import { runId, sourceSetHash, writeJson } from "./state.js";
 import { updateStatus } from "./status-manager.js";
+import { discoverCollections } from "./collection-discovery.js";
+import { resolveDependencyGraph } from "./dependency-resolver.js";
+import { buildCollectionSchemaArtifact, writeCollectionSchemaArtifacts } from "./schema-artifacts.js";
 
 export interface SourceInspectionResult {
   outputDir: string;
@@ -31,6 +34,7 @@ export interface SourceInspectionResult {
 
 export async function inspectSourceOnly(config: MigrationConfig, sourceClient: PocketBaseClient, destinationCollections: PocketBaseCollection[] = []): Promise<SourceInspectionResult> {
   const sourceCollections = await sourceClient.listCollections();
+  await writeDiscoveryArtifacts(config, sourceClient, sourceCollections, destinationCollections);
   const sourceCollection = await resolveSourceCollection(config, sourceClient, sourceCollections);
   const sourceRecords = await sourceClient.listRecords(sourceCollection.name);
   const backup: RecordBackup = {
@@ -84,6 +88,59 @@ export async function inspectSourceOnly(config: MigrationConfig, sourceClient: P
     ]
   });
   return { outputDir, sourceCollection, sourceRecords, backup, relatedCollections, relationSummaries, fileManifest, fieldUsage, proposedSchema };
+}
+
+export async function discoverSourceCollections(config: MigrationConfig, sourceClient: PocketBaseClient, destinationCollections: PocketBaseCollection[] = []): Promise<{ outputDir: string; collections: Awaited<ReturnType<typeof discoverCollections>>["collections"] }> {
+  const sourceCollections = await sourceClient.listCollections();
+  const outputDir = await writeDiscoveryArtifacts(config, sourceClient, sourceCollections, destinationCollections);
+  const discovery = await discoverCollections(config, sourceClient, destinationCollections);
+  await updateStatus(config, {
+    source: { url: config.source.url, version: "unknown", collection: "multiple", recordCount: discovery.collections.reduce((sum, collection) => sum + (collection.recordCount ?? 0), 0) },
+    lastBlockingReason: null,
+    nextActions: [
+      "Seleccionar colecciones migrables",
+      "Generar esquemas seleccionados",
+      "Comparar con destino",
+      "Ejecutar dry run antes de escribir"
+    ]
+  });
+  return { outputDir, collections: discovery.collections };
+}
+
+async function writeDiscoveryArtifacts(
+  config: MigrationConfig,
+  sourceClient: PocketBaseClient,
+  sourceCollections: PocketBaseCollection[],
+  destinationCollections: PocketBaseCollection[]
+): Promise<string> {
+  const outputDir = join(config.outputRoot, runId());
+  const discovery = await discoverCollections(config, sourceClient, destinationCollections);
+  const migrable = sourceCollections.filter((collection) => discovery.collections.some((item) => item.name === collection.name && item.migrable));
+  const graph = resolveDependencyGraph(migrable);
+  const selectedNames = config.selectedCollections.length > 0 ? config.selectedCollections : migrable.map((collection) => collection.name);
+  const selectedCollections = migrable.filter((collection) => selectedNames.includes(collection.name));
+  const artifacts = selectedCollections.map((collection) => buildCollectionSchemaArtifact(collection, migrable));
+
+  await writeJson(join(outputDir, "collections.json"), discovery);
+  await writeJson(join(outputDir, "dependency-graph.json"), graph);
+  await writeJson(join(outputDir, "latest-collections-discovery.json"), { outputDir, collections: discovery.collections.length, selected: selectedCollections.map((collection) => collection.name) });
+  await writeJson(join(config.outputRoot, "latest-collections-discovery.json"), { outputDir, collections: discovery.collections.length, selected: selectedCollections.map((collection) => collection.name) });
+  if (artifacts.length > 0) await writeCollectionSchemaArtifacts(outputDir, artifacts);
+  await writeJson(join(outputDir, "manifest.json"), {
+    runId: outputDir.split("/").pop(),
+    startedAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+    source: { url: config.source.url },
+    destination: { url: config.destination.url },
+    collections: selectedCollections.map((collection) => collection.name),
+    order: graph.order,
+    dryRun: false,
+    result: "inspected",
+    recordCounts: Object.fromEntries(discovery.collections.map((collection) => [collection.name, collection.recordCount])),
+    errors: [],
+    warnings: discovery.collections.filter((collection) => !collection.migrable).map((collection) => ({ collection: collection.name, message: collection.excludedReason }))
+  });
+  return outputDir;
 }
 
 async function resolveSourceCollection(config: MigrationConfig, sourceClient: PocketBaseClient, sourceCollections: PocketBaseCollection[]): Promise<PocketBaseCollection> {

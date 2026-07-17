@@ -6,19 +6,25 @@ import { spawn } from "node:child_process";
 
 const root = process.cwd();
 const dashboardRoot = join(root, "dashboard");
-const host = process.env.PANEL_HOST ?? "127.0.0.1";
-const port = Number.parseInt(process.env.PANEL_PORT ?? "5177", 10);
-const sourceUrl = process.env.PB_SOURCE_URL ?? "https://db.buckapi.online:8095";
-const pbUrl = process.env.PB_PANEL_POCKETBASE_URL ?? "http://127.0.0.1:8099";
-const productionDestinationUrl = process.env.PB_PRODUCTION_DESTINATION_URL ?? "https://db.appverificar.online";
-const localDestinationUrl = process.env.PB_LOCAL_DESTINATION_URL ?? pbUrl;
-const localDestinationEmail = process.env.PB_LOCAL_SUPERUSER_EMAIL ?? "local@appverificar.test";
-const localDestinationPassword = process.env.PB_LOCAL_SUPERUSER_PASSWORD ?? "LocalPocketBase12345!";
+const env = (name, fallback) => {
+  const value = process.env[name];
+  return value === undefined || value === "" ? fallback : value;
+};
+const host = env("PANEL_HOST", "127.0.0.1");
+const port = Number.parseInt(env("PANEL_PORT", "5177"), 10);
+const sourceUrl = env("PB_SOURCE_URL", "https://db.buckapi.online:8095");
+const productionDestinationUrl = env("PB_PRODUCTION_DESTINATION_URL", env("PB_DESTINATION_URL", "https://db.appverificar.online"));
+const pbUrl = env("PB_PANEL_POCKETBASE_URL", env("PB_DESTINATION_URL", "http://127.0.0.1:8099"));
+const localDestinationUrl = env("PB_LOCAL_DESTINATION_URL", pbUrl);
+const localDestinationEmail = env("PB_LOCAL_SUPERUSER_EMAIL", "local@appverificar.test");
+const localDestinationPassword = env("PB_LOCAL_SUPERUSER_PASSWORD", "LocalPocketBase12345!");
 
 const commands = {
   history: ["npm", ["run", "migration:history"]],
   inspect: ["npm", ["run", "migration:inspect"]],
+  "collections-discover": ["node", ["dist/src/index.js", "collections:discover"]],
   "schema-generate": ["npm", ["run", "migration:schema:generate"]],
+  "schema-generate-selected": ["node", ["dist/src/index.js", "schema:generate-selected"]],
   "schema-validate": ["npm", ["run", "migration:schema:validate"]],
   "pb-local-init": ["npm", ["run", "pb:local:init"]],
   "pb-local-migrate": ["npm", ["run", "pb:local:migrate"]],
@@ -79,6 +85,30 @@ async function getArtifacts() {
   }
 }
 
+async function getCollections() {
+  const latest = await readJsonFile(join(root, "migration-output", "latest-collections-discovery.json"), null);
+  if (latest?.outputDir) {
+    const discovery = await readJsonFile(join(latest.outputDir, "collections.json"), null);
+    const graph = await readJsonFile(join(latest.outputDir, "dependency-graph.json"), null);
+    return { latest, collections: discovery?.collections ?? [], note: discovery?.note ?? null, graph };
+  }
+  return { latest: null, collections: [], note: null, graph: null };
+}
+
+async function getSchema(collection) {
+  if (!/^[A-Za-z0-9_ -]{1,80}$/.test(collection)) return { error: "Invalid collection name" };
+  const latestCollections = await readJsonFile(join(root, "migration-output", "latest-collections-discovery.json"), null);
+  const latestSource = await readJsonFile(join(root, "migration-output", "latest-source-inspection.json"), null);
+  const outputDir = latestCollections?.outputDir ?? latestSource?.outputDir;
+  if (!outputDir) return { error: "No schema artifacts found. Run discovery or inspect first." };
+  const schemaPath = join(outputDir, "schemas", `${collection}.schema.json`);
+  const generated = await readJsonFile(schemaPath, null);
+  if (generated) return { collection, path: schemaPath, artifact: generated };
+  const source = await readJsonFile(join(outputDir, "source-schema.json"), null);
+  if (source?.name === collection) return { collection, path: join(outputDir, "source-schema.json"), artifact: { collection, schema: source, formats: { collectionJson: source, simplifiedReview: source, adminApiPayload: source, pocketbaseMigrationJs: "" } } };
+  return { error: `Schema not found for collection: ${collection}` };
+}
+
 async function getHealth() {
   const started = Date.now();
   try {
@@ -115,6 +145,7 @@ async function getSummary() {
     localVerify,
     latestReport,
     artifacts: await getArtifacts(),
+    collections: await getCollections(),
     health: await getHealth(),
     commands: Object.keys(commands),
     options: {
@@ -148,6 +179,17 @@ function commandEnv(options = {}) {
     if (Number.isFinite(limit) && limit > 0) env.MIGRATION_LIMIT = String(limit);
   }
 
+  if (Array.isArray(options.collections) && options.collections.length > 0) {
+    const valid = options.collections
+      .map((name) => String(name).trim())
+      .filter((name) => /^[A-Za-z0-9_ -]{1,80}$/.test(name));
+    if (valid.length > 0) {
+      env.PB_COLLECTIONS = [...new Set(valid)].join(",");
+      env.PB_SOURCE_COLLECTION = valid[0];
+      env.PB_DESTINATION_COLLECTION = valid[0];
+    }
+  }
+
   return env;
 }
 
@@ -157,6 +199,9 @@ function startRun(commandName, options = {}) {
   }
   if (activeRun) {
     return { error: `Command already running: ${activeRun.command}` };
+  }
+  if (options.destination === "production" && (commandName === "execute" || commandName === "schema-generate-selected") && options.productionConfirmation !== "MIGRAR A PRODUCCION") {
+    return { error: "Production write commands require exact confirmation: MIGRAR A PRODUCCION" };
   }
 
   const [command, args] = commands[commandName];
@@ -212,8 +257,20 @@ async function serveStatic(req, res) {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
+    if (url.pathname === "/api/healthz" && req.method === "GET") {
+      sendJson(res, 200, { ok: true, service: "pocketbase-migration-panel", timestamp: new Date().toISOString() });
+      return;
+    }
     if (url.pathname === "/api/summary" && req.method === "GET") {
       sendJson(res, 200, await getSummary());
+      return;
+    }
+    if (url.pathname === "/api/collections" && req.method === "GET") {
+      sendJson(res, 200, await getCollections());
+      return;
+    }
+    if (url.pathname === "/api/schema" && req.method === "GET") {
+      sendJson(res, 200, await getSchema(url.searchParams.get("collection") ?? ""));
       return;
     }
     if (url.pathname === "/api/run" && req.method === "POST") {
